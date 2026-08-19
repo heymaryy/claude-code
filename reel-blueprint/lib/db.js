@@ -26,6 +26,10 @@ db.exec(`
     used INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS daily_usage (
+    day TEXT PRIMARY KEY,
+    used INTEGER NOT NULL DEFAULT 0
+  );
 `);
 
 // Codes look like RB-7K3M-PX9Q — easy to read out loud, no confusing chars.
@@ -91,6 +95,27 @@ export function recordFreeUse(visitorKey) {
     INSERT INTO free_usage (visitor_key, used, updated_at) VALUES (?, 1, ?)
     ON CONFLICT(visitor_key) DO UPDATE SET used = used + 1, updated_at = excluded.updated_at
   `).run(visitorKey, Date.now());
+}
+
+// Global per-day usage — a hard safety cap on the owner's AI spend.
+function today() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function dailyUsed() {
+  const row = db.prepare("SELECT used FROM daily_usage WHERE day = ?").get(today());
+  return row?.used ?? 0;
+}
+
+export function recordDailyUse() {
+  db.prepare(`
+    INSERT INTO daily_usage (day, used) VALUES (?, 1)
+    ON CONFLICT(day) DO UPDATE SET used = used + 1
+  `).run(today());
+}
+
+export function refundDailyUse() {
+  db.prepare("UPDATE daily_usage SET used = MAX(used - 1, 0) WHERE day = ?").run(today());
 }
 
 export function refundFreeUse(visitorKey) {

@@ -21,6 +21,9 @@ import {
   freeUsed,
   recordFreeUse,
   refundFreeUse,
+  dailyUsed,
+  recordDailyUse,
+  refundDailyUse,
 } from "./lib/db.js";
 import {
   paymentsEnabled,
@@ -35,6 +38,17 @@ const MAX_CONCURRENT_JOBS = Number(process.env.MAX_CONCURRENT_JOBS || 2);
 const FREE_ANALYSES = Math.max(0, Number(process.env.FREE_ANALYSES ?? 1));
 const ADMIN_CODE = process.env.ADMIN_CODE || "";
 
+// Embed mode (e.g. inside a members-only Squarespace page): the page embeds
+// /embed?k=<WIDGET_KEY> in an iframe. The key is only visible to people who
+// can see that locked page. DAILY_LIMIT caps total analyses per day across
+// everyone — a hard ceiling on the owner's AI spend.
+const WIDGET_KEY = process.env.WIDGET_KEY || "";
+const DAILY_LIMIT = Math.max(0, Number(process.env.DAILY_LIMIT || 50));
+const EMBED_ALLOWED_ORIGINS = (process.env.EMBED_ALLOWED_ORIGINS || "https://*.squarespace.com")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 const app = express();
 app.set("trust proxy", 1); // read the real visitor IP behind the host's proxy
 app.use(express.json({ limit: "1mb" }));
@@ -42,6 +56,24 @@ app.use(express.static(path.join(here, "public")));
 
 app.get("/claim", (_req, res) => {
   res.sendFile(path.join(here, "public", "claim.html"));
+});
+
+// The embeddable version of the app, iframed from the owner's own site.
+app.get("/embed", (req, res) => {
+  if (!WIDGET_KEY) {
+    return res.status(404).send("Embed mode is not enabled on this server (WIDGET_KEY is not set).");
+  }
+  // Allow the owner's site (and Squarespace previews) to iframe this page.
+  res.setHeader(
+    "Content-Security-Policy",
+    `frame-ancestors 'self' ${EMBED_ALLOWED_ORIGINS.join(" ")}`
+  );
+  if (req.query.k !== WIDGET_KEY) {
+    return res
+      .status(403)
+      .send("This tool can only be opened from the members page it belongs to.");
+  }
+  res.sendFile(path.join(here, "public", "index.html"));
 });
 
 function visitorKey(req) {
@@ -72,6 +104,9 @@ app.get("/api/credits", (req, res) => {
   const raw = String(req.query.code || "");
   if (ADMIN_CODE && raw.trim() === ADMIN_CODE) {
     return res.json({ ok: true, credits: null, unlimited: true });
+  }
+  if (WIDGET_KEY && raw.trim() === WIDGET_KEY) {
+    return res.json({ ok: true, credits: null, unlimited: true, member: true });
   }
   const row = getCode(raw);
   if (!row) return res.status(404).json({ ok: false, error: "That code doesn't exist. Check for typos." });
@@ -145,11 +180,22 @@ app.post("/api/analyze", (req, res) => {
     });
   }
 
-  // ---- access control: admin code, paid credit, or free trial ----
+  // ---- access control: admin code, member widget, paid credit, or free trial ----
   const code = String(accessCode || "").trim();
+  const isAdmin = ADMIN_CODE && code === ADMIN_CODE;
+
+  // Hard daily ceiling on AI spend (admin/owner is exempt).
+  if (!isAdmin && DAILY_LIMIT > 0 && dailyUsed() >= DAILY_LIMIT) {
+    return res.status(429).json({
+      error: "Today's analysis limit has been reached — come back tomorrow!",
+    });
+  }
+
   let payment; // how to refund if the job fails
-  if (ADMIN_CODE && code === ADMIN_CODE) {
+  if (isAdmin) {
     payment = { kind: "admin" };
+  } else if (WIDGET_KEY && code === WIDGET_KEY) {
+    payment = { kind: "widget" };
   } else if (code) {
     if (!getCode(code)) {
       return res.status(402).json({ error: "That access code doesn't exist. Check for typos." });
@@ -173,6 +219,11 @@ app.post("/api/analyze", (req, res) => {
     }
     recordFreeUse(vk);
     payment = { kind: "free", visitorKey: vk };
+  }
+
+  if (!isAdmin) {
+    recordDailyUse();
+    payment.countedDaily = true;
   }
 
   const job = createJob({ videoUrl: parsed.href, brand: brandInput, payment });
@@ -214,11 +265,12 @@ function friendlyJobError(err) {
   return "The analysis failed unexpectedly. Your credit was not used — try again.";
 }
 
-// A failed job never costs the customer a credit.
+// A failed job never costs the customer a credit (or the daily allowance).
 function refundPayment(payment) {
   if (!payment) return;
   if (payment.kind === "code") refundCredit(payment.code);
   else if (payment.kind === "free") refundFreeUse(payment.visitorKey);
+  if (payment.countedDaily) refundDailyUse();
 }
 
 function failJob(jobId, message) {

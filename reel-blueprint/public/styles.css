@@ -301,6 +301,11 @@ input:focus, textarea:focus {
 }
 .code-entry .form-error { width: 100%; }
 
+/* ---- embed (members-page widget) mode ---- */
+body.embedded .site-header { display: none; }
+body.embedded .layout { padding-top: 12px; }
+body.embedded .fineprint { display: none; }
+
 /* ---- claim page ---- */
 .claim-wrap { padding-top: 40px; padding-bottom: 80px; }
 .claim-panel { max-width: 520px; margin: 0 auto; text-align: center; padding: 40px 32px; }

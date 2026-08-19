@@ -8,6 +8,12 @@ const STORAGE_KEY = "reel-blueprint-brand";
 let pollTimer = null;
 let transcriptionConfigured = false;
 
+// ---------- embed (members-page widget) mode ----------
+// Opened as /embed?k=<key> inside an iframe on the owner's own site.
+const WIDGET_PARAMS = new URLSearchParams(location.search);
+const WIDGET_KEY = location.pathname.startsWith("/embed") ? WIDGET_PARAMS.get("k") : null;
+if (WIDGET_KEY) document.body.classList.add("embedded");
+
 // ---------- access / credits ----------
 const CODE_KEY = "reel-blueprint-code";
 const access = {
@@ -29,6 +35,12 @@ function storeCode(code) {
 
 function renderAccess() {
   const el = $("#accessStatus");
+  if (WIDGET_KEY) {
+    el.textContent = "Member access ✓";
+    $("#buyBtn").hidden = true;
+    $("#codeBtn").hidden = true;
+    return;
+  }
   if (access.unlimited) {
     el.textContent = "Owner access — unlimited analyses";
   } else if (access.code && access.credits != null) {
@@ -46,6 +58,12 @@ function renderAccess() {
 }
 
 async function refreshAccess() {
+  if (WIDGET_KEY) {
+    access.code = WIDGET_KEY;
+    access.unlimited = true;
+    renderAccess();
+    return;
+  }
   try {
     const cfg = await fetch("/api/config").then((r) => r.json());
     access.paymentsEnabled = Boolean(cfg.paymentsEnabled);
@@ -174,6 +192,7 @@ async function submit() {
     const data = await res.json();
     if (res.status === 402) {
       $("#analyzeBtn").disabled = false;
+      if (WIDGET_KEY) return fail(data.error); // no self-serve checkout in embed mode
       show("idleState");
       openPayDialog(data.error);
       return;
