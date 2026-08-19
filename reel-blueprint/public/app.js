@@ -1,0 +1,316 @@
+"use strict";
+
+const $ = (sel) => document.querySelector(sel);
+
+const BRAND_FIELDS = ["niche", "description", "audience", "goals", "offer"];
+const STORAGE_KEY = "reel-blueprint-brand";
+
+let pollTimer = null;
+let transcriptionConfigured = false;
+
+// ---------- brand profile persistence ----------
+function loadBrand() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+    for (const f of BRAND_FIELDS) {
+      if (saved[f]) $("#" + f).value = saved[f];
+    }
+  } catch { /* ignore */ }
+}
+
+function saveBrand(brand) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(brand)); } catch { /* ignore */ }
+}
+
+// ---------- view state ----------
+function show(stateId) {
+  for (const id of ["idleState", "progressState", "errorState", "resultState"]) {
+    $("#" + id).hidden = id !== stateId;
+  }
+}
+
+const STEP_ORDER = ["downloading", "extracting", "transcribing", "analyzing", "generating"];
+
+function setStep(status, detail) {
+  const activeIdx = STEP_ORDER.indexOf(status);
+  document.querySelectorAll(".steps li").forEach((li) => {
+    const idx = STEP_ORDER.indexOf(li.dataset.step);
+    li.classList.remove("active", "done", "skipped");
+    if (li.dataset.step === "transcribing" && !transcriptionConfigured) {
+      li.classList.add("skipped");
+      return;
+    }
+    if (idx < activeIdx) li.classList.add("done");
+    else if (idx === activeIdx) li.classList.add("active");
+  });
+  $("#progressDetail").textContent = detail || "";
+}
+
+// ---------- submit ----------
+async function submit() {
+  const videoUrl = $("#videoUrl").value.trim();
+  const brand = {};
+  for (const f of BRAND_FIELDS) brand[f] = $("#" + f).value.trim();
+
+  $("#formError").hidden = true;
+  if (!videoUrl) return formError("Paste a video link first.");
+  if (!brand.niche && !brand.description) {
+    return formError("Fill in at least your brand niche or description.");
+  }
+  saveBrand(brand);
+
+  $("#analyzeBtn").disabled = true;
+  show("progressState");
+  setStep("downloading", "Sending the link to the server…");
+
+  try {
+    const res = await fetch("/api/analyze", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ videoUrl, brand }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Request failed.");
+    poll(data.jobId);
+  } catch (err) {
+    fail(err.message);
+  }
+}
+
+function formError(msg) {
+  const el = $("#formError");
+  el.textContent = msg;
+  el.hidden = false;
+}
+
+function poll(jobId) {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    try {
+      const res = await fetch("/api/jobs/" + jobId);
+      const job = await res.json();
+      if (!res.ok) throw new Error(job.error || "Lost track of the job.");
+
+      if (job.status === "done") {
+        clearInterval(pollTimer);
+        renderResult(job.result);
+      } else if (job.status === "error") {
+        clearInterval(pollTimer);
+        fail(job.error);
+      } else {
+        setStep(job.status, job.detail);
+      }
+    } catch (err) {
+      clearInterval(pollTimer);
+      fail(err.message);
+    }
+  }, 2500);
+}
+
+function fail(message) {
+  $("#analyzeBtn").disabled = false;
+  $("#errorMessage").textContent = message || "Something went wrong.";
+  show("errorState");
+}
+
+// ---------- rendering ----------
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function block(title) {
+  const b = el("div", "analysis-block");
+  b.appendChild(el("h3", null, title));
+  return b;
+}
+
+function kvLine(parent, label, value) {
+  if (value == null || value === "") return;
+  const p = el("p", "kv");
+  const strong = el("strong", null, label + ": ");
+  p.appendChild(strong);
+  p.appendChild(document.createTextNode(String(value)));
+  parent.appendChild(p);
+}
+
+function renderAnalysis(a) {
+  const root = $("#analysisRoot");
+  root.replaceChildren();
+  if (!a) return;
+
+  if (a.overview) {
+    const b = block("Overview");
+    kvLine(b, "Format", a.overview.format);
+    kvLine(b, "What happens", a.overview.oneLineSummary);
+    kvLine(b, "Why it works", a.overview.whyItWorks);
+    root.appendChild(b);
+  }
+
+  if (a.hook) {
+    const b = block("The hook · " + (a.hook.window || "opening"));
+    kvLine(b, "Type", a.hook.type);
+    kvLine(b, "Visual", a.hook.visual);
+    kvLine(b, "On-screen text", a.hook.onScreenText);
+    kvLine(b, "Spoken", a.hook.spoken);
+    kvLine(b, "Why it stops the scroll", a.hook.whyItStops);
+    root.appendChild(b);
+  }
+
+  if (Array.isArray(a.beats) && a.beats.length) {
+    const b = block("Beat-by-beat structure");
+    const scroll = el("div", "table-scroll");
+    const table = el("table", "beats-table");
+    const thead = el("thead");
+    const hr = el("tr");
+    for (const h of ["Time", "Beat", "What happens", "Purpose"]) hr.appendChild(el("th", null, h));
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    const tbody = el("tbody");
+    for (const beat of a.beats) {
+      const tr = el("tr");
+      tr.appendChild(el("td", null, `${beat.start ?? "?"}–${beat.end ?? "?"}s`));
+      tr.appendChild(el("td", null, beat.label || ""));
+      const what = [beat.visual, beat.onScreenText ? `Text: "${beat.onScreenText}"` : null, beat.spoken ? `Says: "${beat.spoken}"` : null]
+        .filter(Boolean).join(" · ");
+      tr.appendChild(el("td", null, what));
+      tr.appendChild(el("td", null, beat.purpose || ""));
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    scroll.appendChild(table);
+    b.appendChild(scroll);
+    root.appendChild(b);
+  }
+
+  if (a.framework) {
+    const b = block("The reusable framework · " + (a.framework.name || ""));
+    kvLine(b, "How it operates", a.framework.description);
+    if (Array.isArray(a.framework.template)) {
+      const ul = el("ul");
+      for (const t of a.framework.template) {
+        ul.appendChild(el("li", null, `${t.beat} (${t.share}): ${t.job}`));
+      }
+      b.appendChild(ul);
+    }
+    root.appendChild(b);
+  }
+
+  if (a.pacing || a.textOverlays || a.emotionalArc || a.retention || a.cta) {
+    const b = block("Mechanics");
+    if (a.pacing) {
+      kvLine(b, "Cut frequency", a.pacing.cutFrequency);
+      kvLine(b, "Energy", a.pacing.energy);
+      if (Array.isArray(a.pacing.patternInterrupts) && a.pacing.patternInterrupts.length) {
+        kvLine(b, "Pattern interrupts", a.pacing.patternInterrupts.join(" · "));
+      }
+    }
+    if (a.textOverlays) {
+      kvLine(b, "Overlay style", a.textOverlays.style);
+      kvLine(b, "Overlay role", a.textOverlays.role);
+    }
+    kvLine(b, "Emotional arc", a.emotionalArc);
+    if (Array.isArray(a.retention) && a.retention.length) {
+      kvLine(b, "Retention devices", a.retention.join(" · "));
+    }
+    if (a.cta) {
+      kvLine(b, "CTA", [a.cta.type, a.cta.placement, a.cta.wording ? `"${a.cta.wording}"` : null].filter(Boolean).join(" · "));
+    }
+    root.appendChild(b);
+  }
+}
+
+function conceptToText(c) {
+  const lines = [
+    `CONCEPT ${c.number}: ${c.title}`,
+    `Hook: ${c.hook}`,
+    "",
+    "Beats:",
+  ];
+  for (const beat of c.beats || []) {
+    lines.push(`- ${beat.beat} (${beat.timing}): ${beat.description}`);
+    if (beat.onScreenText) lines.push(`  On-screen text: "${beat.onScreenText}"`);
+  }
+  lines.push("", `Caption: ${c.caption || ""}`, `CTA: ${c.cta || ""}`);
+  return lines.join("\n");
+}
+
+function renderConcepts(concepts) {
+  const root = $("#conceptsRoot");
+  root.replaceChildren();
+
+  for (const c of concepts) {
+    const card = el("div", "concept-card");
+
+    const top = el("div", "concept-top");
+    const title = el("h3", "concept-title");
+    title.appendChild(el("span", "concept-num", String(c.number).padStart(2, "0")));
+    title.appendChild(document.createTextNode(c.title || "Untitled concept"));
+    top.appendChild(title);
+
+    const copyBtn = el("button", "ghost copy-btn", "Copy");
+    copyBtn.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(conceptToText(c));
+      copyBtn.textContent = "Copied ✓";
+      copyBtn.classList.add("copied");
+      setTimeout(() => { copyBtn.textContent = "Copy"; copyBtn.classList.remove("copied"); }, 1800);
+    });
+    top.appendChild(copyBtn);
+    card.appendChild(top);
+
+    if (c.hook) card.appendChild(el("div", "concept-hook", "🪝 " + c.hook));
+
+    if (Array.isArray(c.beats)) {
+      const ul = el("ul", "concept-beats");
+      for (const beat of c.beats) {
+        const li = el("li");
+        const name = el("span", "beat-name", beat.beat || "");
+        li.appendChild(name);
+        if (beat.timing) li.appendChild(el("span", "beat-timing", beat.timing));
+        li.appendChild(el("span", "beat-text", beat.description || ""));
+        if (beat.onScreenText) li.appendChild(el("span", "beat-overlay", `On-screen: "${beat.onScreenText}"`));
+        ul.appendChild(li);
+      }
+      card.appendChild(ul);
+    }
+
+    if (c.caption) card.appendChild(el("p", "concept-caption", "Caption: " + c.caption));
+    if (c.cta) card.appendChild(el("p", "concept-caption", "CTA: " + c.cta));
+    if (c.whyItFits) card.appendChild(el("p", "concept-why", "Why it fits: " + c.whyItFits));
+
+    root.appendChild(card);
+  }
+
+  $("#copyAllBtn").onclick = async () => {
+    const all = concepts.map(conceptToText).join("\n\n" + "—".repeat(30) + "\n\n");
+    await navigator.clipboard.writeText(all);
+    $("#copyAllBtn").textContent = "Copied ✓";
+    setTimeout(() => { $("#copyAllBtn").textContent = "Copy all"; }, 1800);
+  };
+}
+
+function renderResult(result) {
+  $("#analyzeBtn").disabled = false;
+  $("#resultMeta").textContent =
+    `${result.durationSeconds}s video · ${result.frameCount} frames analyzed` +
+    (result.transcriptUsed ? " · with transcript" : " · visual analysis");
+  renderAnalysis(result.analysis);
+  renderConcepts(result.concepts || []);
+  show("resultState");
+  $(".results-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// ---------- init ----------
+loadBrand();
+$("#analyzeBtn").addEventListener("click", submit);
+$("#retryBtn").addEventListener("click", () => {
+  $("#analyzeBtn").disabled = false;
+  show("idleState");
+});
+
+fetch("/api/health")
+  .then((r) => r.json())
+  .then((h) => { transcriptionConfigured = Boolean(h.transcriptionConfigured); })
+  .catch(() => {});

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Reel Blueprint</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎞️</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <div class="brand">
+        <span class="brand-mark">🎞️</span>
+        <span class="brand-name">Reel Blueprint</span>
+      </div>
+      <p class="tagline">Paste a viral video link. Steal the structure — never the content.</p>
+    </div>
+  </header>
+
+  <main class="wrap layout">
+    <section class="panel form-panel">
+      <h2>1 · The video</h2>
+      <label for="videoUrl">Video link <span class="hint">Instagram reel, TikTok, YouTube Short…</span></label>
+      <input id="videoUrl" type="url" placeholder="https://www.instagram.com/reel/…" autocomplete="off" />
+
+      <h2>2 · Your brand</h2>
+      <label for="niche">Brand niche</label>
+      <input id="niche" type="text" placeholder="e.g. wedding photography for elopements" />
+
+      <label for="description">Brief brand description</label>
+      <textarea id="description" rows="3" placeholder="Who you are, what you sell, what makes you different…"></textarea>
+
+      <label for="audience">Target audience</label>
+      <textarea id="audience" rows="2" placeholder="Who you're talking to — their situation, pains, desires…"></textarea>
+
+      <label for="goals">Goals</label>
+      <textarea id="goals" rows="2" placeholder="e.g. grow to 10k followers, drive DMs, sell out my next launch…"></textarea>
+
+      <label for="offer">Offer to promote <span class="hint">optional</span></label>
+      <textarea id="offer" rows="2" placeholder="The product/service/lead magnet you want the concepts to sell — leave empty for pure growth content"></textarea>
+
+      <button id="analyzeBtn" class="cta">Analyze &amp; generate 10 concepts</button>
+      <p id="formError" class="form-error" hidden></p>
+      <p class="fineprint">Your brand details are saved in this browser so you only fill them once. Only analyze content you're allowed to download in your region/platform terms.</p>
+    </section>
+
+    <section class="panel results-panel">
+      <div id="idleState" class="idle-state">
+        <p class="idle-emoji">🫧</p>
+        <p>Drop a link and your brand brief, and I'll reverse-engineer the video's hook, beats, pacing and framework — then write <strong>10 story concepts</strong> that follow the same skeleton, molded to your brand.</p>
+      </div>
+
+      <div id="progressState" hidden>
+        <h2>Working on it…</h2>
+        <ol class="steps">
+          <li data-step="downloading"><span class="dot"></span>Downloading the video</li>
+          <li data-step="extracting"><span class="dot"></span>Extracting frames</li>
+          <li data-step="transcribing"><span class="dot"></span>Transcribing audio</li>
+          <li data-step="analyzing"><span class="dot"></span>Deep structural analysis</li>
+          <li data-step="generating"><span class="dot"></span>Writing your 10 concepts</li>
+        </ol>
+        <p id="progressDetail" class="progress-detail"></p>
+      </div>
+
+      <div id="errorState" hidden>
+        <h2>That didn't work</h2>
+        <p id="errorMessage" class="error-message"></p>
+        <button id="retryBtn" class="ghost">Try again</button>
+      </div>
+
+      <div id="resultState" hidden>
+        <div class="result-header">
+          <h2>Structure breakdown</h2>
+          <span id="resultMeta" class="result-meta"></span>
+        </div>
+        <div id="analysisRoot"></div>
+
+        <div class="result-header concepts-header">
+          <h2>10 story concepts for your brand</h2>
+          <button id="copyAllBtn" class="ghost">Copy all</button>
+        </div>
+        <div id="conceptsRoot"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
