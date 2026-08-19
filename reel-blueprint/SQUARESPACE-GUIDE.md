@@ -5,16 +5,32 @@ Squarespace's checkout (with PayPal where Squarespace supports it) sells the
 membership, Squarespace's member lock keeps non-payers out, and the tool lives
 inside a locked page as a small piece of paste-in code.
 
-**No Railway. No Stripe. Nothing that can surprise-bill you:**
+**No Railway. No Stripe. And with the default setup, no AI bill either:**
 
 | Piece | Cost | Can it surprise-charge you? |
 |---|---|---|
 | Squarespace | what you already pay | No — your existing plan |
 | Render (the free helper computer) | $0, free plan, no card needed | No — free plan just stops if limits hit |
-| Anthropic AI credit | prepaid, like a gift card ($10–20 to start) | No — it can only spend what you loaded |
+| The AI | **$0 in the default mode** (see below) | No — no key, no account, no bill |
 
-There's also a **daily safety cap** built in (default 50 analyses/day across all
-members) so even a crazy-busy day can't drain your AI credit.
+## First: pick who pays for the AI
+
+The AI is the only part that *can* cost money, so you choose how it works with
+one setting (`AI_MODE`):
+
+| Mode | What the member gets | Your AI cost |
+|---|---|---|
+| **`free`** ← recommended to start | A **prompt pack**: the site downloads the video, cuts it into timestamped frames, and writes a ready-to-paste prompt. They drop it into their own Claude/ChatGPT (free account is fine) and get the breakdown + 10 concepts there. | **$0 forever** |
+| **`byok`** | The full experience on-site, but they paste in their own AI key. Google's Gemini key is free (no card, 500 requests/day). | **$0 forever** |
+| **`server`** | The full experience on-site with zero effort from them — the most "magic" version. | ~$0.30–0.60 per analysis, from prepaid credit you load |
+
+Start with **`free`**. It costs you nothing, it's still a genuinely great
+product (it does the annoying 90%: downloading, framing, and writing the expert
+prompt), and you can switch to `server` later if members ask for the one-click
+version — it's one setting change, no rebuild.
+
+There's also a **daily safety cap** (default 50 runs/day across all members) so
+nothing can spike, whichever mode you pick.
 
 > **Why is a "helper computer" needed at all?** A Squarespace page is like a
 > poster — it can show things but can't do heavy work. Downloading videos and
@@ -23,11 +39,18 @@ members) so even a crazy-busy day can't drain your AI credit.
 
 ---
 
-## Step 1 — Get the AI gift card (10 min)
+## Step 1 — Nothing to do! (if you chose `free` mode)
+
+No AI account, no key, no card. Skip straight to Step 2. 🎉
+
+<details>
+<summary>Only if you chose <code>server</code> mode later</summary>
 
 1. Go to **console.anthropic.com** and sign up (separate from your normal Claude app).
 2. **Billing** → add $10–20 of credit. This is prepaid — it can never overspend.
-3. **API Keys → Create Key** → copy the `sk-ant-...` key into your Notes app.
+3. **API Keys → Create Key** → copy the `sk-ant-...` key, and in Step 2 add two
+   more variables: `ANTHROPIC_API_KEY` (your key) and `AI_MODE` = `server`.
+</details>
 
 ## Step 2 — Start the free helper computer (15 min)
 
@@ -42,10 +65,10 @@ members) so even a crazy-busy day can't drain your AI credit.
 
    | Name | Value |
    |---|---|
-   | `ANTHROPIC_API_KEY` | your `sk-ant-...` key from Step 1 |
+   | `AI_MODE` | `free` (the $0 mode — or `byok` if you want members to bring their own key) |
    | `WIDGET_KEY` | invent a long random phrase, e.g. `mary-reel-widget-8k2p9x` |
    | `EMBED_ALLOWED_ORIGINS` | `https://www.YOURDOMAIN.com,https://*.squarespace.com` (use your real domain) |
-   | `DAILY_LIMIT` | `50` (max analyses per day, all members combined — your spend ceiling) |
+   | `DAILY_LIMIT` | `50` (max runs per day, all members combined) |
    | `FREE_ANALYSES` | `0` (no free tries — members-only!) |
    | `ADMIN_CODE` | another secret phrase, for your own unlimited use |
 
@@ -104,6 +127,10 @@ members) so even a crazy-busy day can't drain your AI credit.
 - **"Instagram refused the download":** Instagram sometimes wants a login for
   downloads from cloud computers. Ask Claude: "help me add a cookies.txt to my
   Render service and set COOKIES_FILE" — 10-minute fix.
-- **Watch the first weeks:** peek at your Anthropic billing page now and then;
-  top up credit as members actually use it. Each analysis costs you roughly
-  $0.30–0.60, so price your membership accordingly.
+- **Switching modes later:** it's one variable. Change `AI_MODE` in Render's
+  Environment tab (adding `ANTHROPIC_API_KEY` if you go to `server`), save, and
+  it redeploys itself. Nothing else changes — same link, same iframe snippet.
+- **Only if you're on `server` mode:** peek at your Anthropic billing page now
+  and then and top up the prepaid credit. Each analysis costs roughly $0.30–0.60,
+  so price your membership accordingly. In `free` and `byok` modes there's
+  nothing to watch.

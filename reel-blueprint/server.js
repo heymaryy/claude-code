@@ -13,7 +13,9 @@ import {
   extractAudio,
 } from "./lib/video.js";
 import { transcribeAudio, transcriptionEnabled } from "./lib/transcribe.js";
-import { analyzeStructure, generateConcepts, analysisEnabled } from "./lib/analyze.js";
+import { analyzeStructure, generateConcepts, serverKeyConfigured } from "./lib/analyze.js";
+import { buildPromptPack } from "./lib/pack.js";
+import { PROVIDERS, providerList } from "./lib/ai.js";
 import {
   getCode,
   spendCredit,
@@ -38,10 +40,19 @@ const MAX_CONCURRENT_JOBS = Number(process.env.MAX_CONCURRENT_JOBS || 2);
 const FREE_ANALYSES = Math.max(0, Number(process.env.FREE_ANALYSES ?? 1));
 const ADMIN_CODE = process.env.ADMIN_CODE || "";
 
+// How the AI part is paid for:
+//   "free"   — no AI runs here at all. The server builds a "prompt pack" (frames
+//              + a ready-to-paste prompt) the user runs in their own chat app.
+//              Costs the site owner nothing.
+//   "byok"   — the user brings their own AI key (Google Gemini has a free tier).
+//              Also costs the site owner nothing.
+//   "server" — the site owner's own key does the work (best experience, owner pays).
+const AI_MODE = (process.env.AI_MODE || (serverKeyConfigured() ? "server" : "free")).toLowerCase();
+
 // Embed mode (e.g. inside a members-only Squarespace page): the page embeds
 // /embed?k=<WIDGET_KEY> in an iframe. The key is only visible to people who
-// can see that locked page. DAILY_LIMIT caps total analyses per day across
-// everyone — a hard ceiling on the owner's AI spend.
+// can see that locked page. DAILY_LIMIT caps total runs per day across
+// everyone — a hard ceiling on the owner's costs.
 const WIDGET_KEY = process.env.WIDGET_KEY || "";
 const DAILY_LIMIT = Math.max(0, Number(process.env.DAILY_LIMIT || 50));
 const EMBED_ALLOWED_ORIGINS = (process.env.EMBED_ALLOWED_ORIGINS || "https://*.squarespace.com")
@@ -85,7 +96,8 @@ function visitorKey(req) {
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
-    analysisConfigured: analysisEnabled(),
+    aiMode: AI_MODE,
+    serverKeyConfigured: serverKeyConfigured(),
     transcriptionConfigured: transcriptionEnabled(),
     paymentsConfigured: paymentsEnabled(),
   });
@@ -94,9 +106,12 @@ app.get("/api/health", (_req, res) => {
 app.get("/api/config", (req, res) => {
   const remainingFree = Math.max(0, FREE_ANALYSES - freeUsed(visitorKey(req)));
   res.json({
+    aiMode: AI_MODE,
+    providers: AI_MODE === "byok" ? providerList() : [],
     paymentsEnabled: paymentsEnabled(),
     pack: packInfo(),
     freeAnalysesLeft: remainingFree,
+    transcriptionEnabled: transcriptionEnabled(),
   });
 });
 
@@ -145,12 +160,30 @@ app.get("/api/claim", async (req, res) => {
 });
 
 app.post("/api/analyze", (req, res) => {
-  const { videoUrl, brand, accessCode } = req.body ?? {};
+  const { videoUrl, brand, accessCode, aiProvider, aiKey } = req.body ?? {};
 
-  if (!analysisEnabled()) {
-    return res.status(503).json({
-      error: "The server isn't fully configured yet (missing ANTHROPIC_API_KEY).",
-    });
+  // ---- work out who is paying for the AI, and whether we can proceed ----
+  let creds = null; // null = prompt-pack mode (no AI call at all)
+  if (AI_MODE === "server") {
+    if (!serverKeyConfigured()) {
+      return res.status(503).json({
+        error: "The site owner hasn't finished setting up the AI connection yet.",
+      });
+    }
+    creds = { provider: "anthropic", apiKey: undefined }; // SDK reads the env key
+  } else if (AI_MODE === "byok") {
+    const provider = String(aiProvider || "google");
+    const key = String(aiKey || "").trim();
+    if (!PROVIDERS[provider]) {
+      return res.status(400).json({ error: "Pick a supported AI provider." });
+    }
+    if (!key) {
+      return res.status(400).json({
+        error: "Add your own AI key first — it stays in your browser and is only used for your own analyses.",
+        needsKey: true,
+      });
+    }
+    creds = { provider, apiKey: key };
   }
 
   let parsed;
@@ -184,7 +217,7 @@ app.post("/api/analyze", (req, res) => {
   const code = String(accessCode || "").trim();
   const isAdmin = ADMIN_CODE && code === ADMIN_CODE;
 
-  // Hard daily ceiling on AI spend (admin/owner is exempt).
+  // Hard daily ceiling on the owner's costs (admin/owner is exempt).
   if (!isAdmin && DAILY_LIMIT > 0 && dailyUsed() >= DAILY_LIMIT) {
     return res.status(429).json({
       error: "Today's analysis limit has been reached — come back tomorrow!",
@@ -226,7 +259,7 @@ app.post("/api/analyze", (req, res) => {
     payment.countedDaily = true;
   }
 
-  const job = createJob({ videoUrl: parsed.href, brand: brandInput, payment });
+  const job = createJob({ videoUrl: parsed.href, brand: brandInput, payment, creds });
   runPipeline(job.id).catch((err) => {
     console.error(`[job ${job.id}] pipeline crashed:`, err);
     failJob(job.id, "Unexpected server error.");
@@ -247,22 +280,37 @@ app.get("/api/jobs/:id", (req, res) => {
   });
 });
 
+// Prompt-pack download (free mode). The zip lives in memory until the job expires.
+app.get("/api/jobs/:id/pack", (req, res) => {
+  const job = getJob(req.params.id);
+  if (!job?.pack) {
+    return res.status(404).json({ error: "That pack has expired — run the analysis again." });
+  }
+  res.setHeader("content-type", "application/zip");
+  res.setHeader("content-disposition", 'attachment; filename="reel-blueprint-pack.zip"');
+  res.send(job.pack);
+});
+
 // Keep server/API internals out of customer-facing error messages.
 function friendlyJobError(err) {
   const status = err?.status;
   if (status === 401 || status === 403) {
-    return "The site's AI connection is misconfigured. Your credit was not used — please tell the site owner.";
+    return AI_MODE === "byok"
+      ? "Your AI key was rejected. Check that you copied all of it, then try again."
+      : "The site's AI connection is misconfigured — nothing was charged to you. Please tell the site owner.";
   }
   if (status === 429) {
-    return "The AI is at capacity right now. Your credit was not used — try again in a few minutes.";
+    return AI_MODE === "byok"
+      ? "Your AI key hit its rate limit. Wait a few minutes and try again — nothing was used up here."
+      : "The AI is at capacity right now. Nothing was used up — try again in a few minutes.";
   }
   if (status >= 500) {
-    return "The AI service had a hiccup. Your credit was not used — try again in a minute.";
+    return "The AI service had a hiccup. Nothing was used up — try again in a minute.";
   }
   const msg = err?.message || "";
   // Errors we raised ourselves are already written for humans.
-  if (msg && !/api|token|anthropic|sk-ant|http/i.test(msg)) return msg;
-  return "The analysis failed unexpectedly. Your credit was not used — try again.";
+  if (msg && !/api key|token|sk-ant|https?:\/\//i.test(msg)) return msg;
+  return "The analysis failed unexpectedly. Nothing was used up — try again.";
 }
 
 // A failed job never costs the customer a credit (or the daily allowance).
@@ -282,7 +330,7 @@ function failJob(jobId, message) {
 async function runPipeline(jobId) {
   const job = getJob(jobId);
   if (!job) return;
-  const { videoUrl, brand } = job.input;
+  const { videoUrl, brand, creds } = job.input;
   let workDir = null;
 
   try {
@@ -302,6 +350,37 @@ async function runPipeline(jobId) {
       transcript = await transcribeAudio(audioPath);
     }
 
+    const common = {
+      sourceUrl: videoUrl,
+      durationSeconds: Math.round(meta.duration * 10) / 10,
+      frameCount: frames.length,
+      transcriptUsed: Boolean(transcript?.text),
+    };
+
+    // ---- prompt-pack mode: no AI call, just hand over frames + the prompt ----
+    if (!creds) {
+      updateJob(jobId, {
+        status: "packing",
+        detail: "Building your prompt pack (frames + ready-to-paste prompt)…",
+      });
+      const zip = await buildPromptPack({
+        frames,
+        duration: meta.duration,
+        transcript,
+        sourceUrl: videoUrl,
+        brand,
+      });
+      const packJob = getJob(jobId);
+      if (packJob) packJob.pack = zip;
+      updateJob(jobId, {
+        status: "done",
+        detail: "Done.",
+        result: { ...common, mode: "pack", packBytes: zip.length },
+      });
+      return;
+    }
+
+    // ---- AI mode: run both passes ----
     updateJob(jobId, {
       status: "analyzing",
       detail: "Deep-analyzing the video's structure (hook, beats, pacing, framework)…",
@@ -311,41 +390,42 @@ async function runPipeline(jobId) {
       duration: meta.duration,
       transcript,
       sourceUrl: videoUrl,
+      creds,
     });
 
     updateJob(jobId, {
       status: "generating",
       detail: "Molding the framework to your brand — writing 10 story concepts…",
     });
-    const concepts = await generateConcepts({ analysis, brand });
+    const concepts = await generateConcepts({ analysis, brand, creds });
 
     updateJob(jobId, {
       status: "done",
       detail: "Done.",
-      result: {
-        sourceUrl: videoUrl,
-        durationSeconds: Math.round(meta.duration * 10) / 10,
-        frameCount: frames.length,
-        transcriptUsed: Boolean(transcript?.text),
-        analysis,
-        concepts,
-      },
+      result: { ...common, mode: "analysis", analysis, concepts },
     });
   } catch (err) {
-    console.error(`[job ${jobId}] failed:`, err);
+    console.error(`[job ${jobId}] failed:`, err?.message || err);
     failJob(jobId, friendlyJobError(err));
   } finally {
+    // Never keep a member's AI key around after the job that used it.
+    const finished = getJob(jobId);
+    if (finished?.input?.creds) delete finished.input.creds.apiKey;
     await cleanupWorkDir(workDir);
   }
 }
 
 app.listen(PORT, () => {
   console.log(`Reel Blueprint listening on http://localhost:${PORT}`);
-  if (!analysisEnabled()) {
-    console.warn("WARNING: ANTHROPIC_API_KEY is not set — analysis requests will be rejected.");
+  console.log(`AI mode: ${AI_MODE}`);
+  if (AI_MODE === "server" && !serverKeyConfigured()) {
+    console.warn("WARNING: AI_MODE=server but ANTHROPIC_API_KEY is not set — requests will be rejected.");
+  }
+  if (AI_MODE === "free") {
+    console.log("No AI runs on this server — users get a prompt pack for their own chat app. Your AI cost: $0.");
   }
   if (!paymentsEnabled()) {
-    console.warn("Note: STRIPE_SECRET_KEY not set — the buy button is hidden; only free/admin analyses work.");
+    console.log("Note: STRIPE_SECRET_KEY not set — the buy button is hidden (fine if your own site handles payment).");
   }
   if (!transcriptionEnabled()) {
     console.log("Note: OPENAI_API_KEY not set — running without speech transcription (frames + on-screen text only).");

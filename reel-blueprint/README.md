@@ -9,6 +9,16 @@ This automates the manual workflow of "download the video with a snapinsta-type 
 
 **It's a sellable product out of the box:** visitors get a configurable free trial, then buy credit packs through Stripe Checkout (default $19 → 10 analyses) and redeem them with an access code. Credits live in SQLite, failed jobs auto-refund, and the owner has an unlimited admin code. **Non-technical? Read [`OWNER-GUIDE.md`](OWNER-GUIDE.md)** — it walks through going live on Railway click by click.
 
+## Three ways to run the AI
+
+Set `AI_MODE` to decide who pays for the model:
+
+| Mode | What happens | Host's AI cost |
+|---|---|---|
+| `free` | No model call. The server returns a **prompt pack** — a zip of timestamped frames plus a ready-to-paste prompt the user runs in their own Claude/ChatGPT/Gemini chat. | **$0** |
+| `byok` | Full on-site experience using the **user's own key** (Anthropic or Google; Gemini has a free tier). Keys are used per request and never stored or logged. | **$0** |
+| `server` | Full on-site experience on the host's own Anthropic key — the most seamless version. | ~$0.30–0.60 per run |
+
 ## How it works
 
 ```
@@ -57,7 +67,9 @@ ANTHROPIC_API_KEY=sk-ant-... npm start
 
 | Variable | Required | Default | What it does |
 |---|---|---|---|
-| `ANTHROPIC_API_KEY` | ✅ | — | Powers analysis + concept generation |
+| `AI_MODE` | — | auto | `free` (prompt pack, $0 to host), `byok` (user's own key), `server` (owner's key) |
+| `ANTHROPIC_API_KEY` | for `server` | — | Powers analysis + concept generation |
+| `GOOGLE_MODEL` | — | `gemini-2.5-flash` | Gemini model used in `byok` mode (flash has a free tier) |
 | `STRIPE_SECRET_KEY` | to sell | unset | Enables Stripe Checkout; without it the buy button is hidden |
 | `PACK_CREDITS` | — | `10` | Analyses per purchased pack |
 | `PACK_PRICE_USD` | — | `19` | Price of one pack |

@@ -1,19 +1,13 @@
-// Claude-powered analysis: (1) deep structural breakdown of the video from
-// timestamped frames + optional transcript, (2) 10 story concepts that follow
-// the same framework, molded to the user's brand.
+// The prompts and the two analysis passes:
+//   1. deep structural breakdown of the source video
+//   2. 10 story concepts that reuse that structure for the user's brand
+//
+// The same prompts power all three modes — the site owner's key, a member's
+// own key, or the no-AI "prompt pack" a member runs in their own chat app.
 
-import Anthropic from "@anthropic-ai/sdk";
+import { runPrompt } from "./ai.js";
 
-const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5";
-const EFFORT = process.env.CLAUDE_EFFORT || "high";
-
-let client = null;
-function getClient() {
-  if (!client) client = new Anthropic(); // reads ANTHROPIC_API_KEY from env
-  return client;
-}
-
-export function analysisEnabled() {
+export function serverKeyConfigured() {
   return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 }
 
@@ -32,22 +26,21 @@ function parseJson(text) {
     if (start !== -1 && end > start) {
       return JSON.parse(trimmed.slice(start, end + 1));
     }
-    throw new Error("The model did not return valid JSON.");
+    throw new Error("The AI did not return a readable answer. Try running it again.");
   }
 }
 
-function textOf(message) {
-  return message.content
-    .filter((b) => b.type === "text")
-    .map((b) => b.text)
-    .join("\n");
-}
+// ---------------------------------------------------------------- prompts
 
-const ANALYSIS_SYSTEM = `You are an elite short-form video strategist. Creators send you a viral reel/TikTok/Short and you reverse-engineer WHY it works: its hook mechanics, beat-by-beat structure, pacing, on-screen text strategy, emotional arc, retention devices, and narrative framework.
+const STRUCTURE_BRIEF = `You analyze STRUCTURE AND FRAMEWORK, not surface content. The goal is a reusable template another creator could pour a completely different topic into.
+
+Cover the ENTIRE runtime with contiguous beats, in order. Be concrete and specific — vague filler like "engaging content" is a failure. Where speech is unavailable, say so and lean on the visual evidence and any on-screen text visible in the frames.`;
+
+export const ANALYSIS_SYSTEM = `You are an elite short-form video strategist. Creators send you a viral reel/TikTok/Short and you reverse-engineer WHY it works: its hook mechanics, beat-by-beat structure, pacing, on-screen text strategy, emotional arc, retention devices, and narrative framework.
 
 You are given evenly spaced, timestamped frames from the video in chronological order (and a speech transcript when available). Read the frames carefully — including any on-screen text visible in them — and reconstruct the video's structure.
 
-You analyze STRUCTURE AND FRAMEWORK, not surface content. The goal is a reusable template another creator could pour a completely different topic into.
+${STRUCTURE_BRIEF}
 
 Respond with a single JSON object and nothing else — no markdown, no commentary. Use exactly this shape:
 {
@@ -102,69 +95,18 @@ Respond with a single JSON object and nothing else — no markdown, no commentar
     "placement": "where/how the CTA appears, else null",
     "wording": "actual or paraphrased CTA wording, else null"
   }
-}
+}`;
 
-Cover the ENTIRE runtime with beats (contiguous, in order). Be concrete and specific — vague filler like "engaging content" is a failure. If speech is not available, say so where relevant (spoken: null) and lean on the visual + on-screen text evidence.`;
-
-export async function analyzeStructure({ frames, duration, transcript, sourceUrl }) {
-  const content = [];
-
-  content.push({
-    type: "text",
-    text:
-      `Video to analyze. Duration: ${duration.toFixed(1)}s. Source: ${sourceUrl}\n` +
-      `Below are ${frames.length} evenly spaced frames in chronological order, each labeled with its timestamp.`,
-  });
-
-  for (const frame of frames) {
-    content.push({ type: "text", text: `Frame at ${frame.t}s:` });
-    content.push({
-      type: "image",
-      source: { type: "base64", media_type: "image/jpeg", data: frame.base64 },
-    });
-  }
-
-  if (transcript?.text) {
-    const lines = transcript.segments?.length
-      ? transcript.segments.map((s) => `[${s.start}s–${s.end}s] ${s.text}`).join("\n")
-      : transcript.text;
-    content.push({ type: "text", text: `Speech transcript:\n${lines}` });
-  } else {
-    content.push({
-      type: "text",
-      text: "No speech transcript is available — rely on the frames and any on-screen text visible in them.",
-    });
-  }
-
-  content.push({
-    type: "text",
-    text: "Now produce the structural analysis as the specified JSON object.",
-  });
-
-  const message = await getClient().messages
-    .stream({
-      model: MODEL,
-      max_tokens: 16000,
-      output_config: { effort: EFFORT },
-      system: ANALYSIS_SYSTEM,
-      messages: [{ role: "user", content }],
-    })
-    .finalMessage();
-
-  if (message.stop_reason === "refusal") {
-    throw new Error("The model declined to analyze this video.");
-  }
-  return parseJson(textOf(message));
-}
-
-const CONCEPTS_SYSTEM = `You are an elite content strategist for creators and founder-led brands. You take (a) the reverse-engineered structural framework of a proven viral video and (b) a client's brand brief, and produce NEW story concepts for that brand.
-
-Non-negotiable rules:
+const CONCEPT_RULES = `Non-negotiable rules:
 - Every concept must follow the given framework and beat structure (same beat jobs, same rough time allocation, same hook archetype family, same retention devices where they translate).
 - NEVER copy the source video's topic, script, or imagery. You are transplanting the SKELETON, not the skin. Concepts must be unmistakably about the client's brand, audience, and goals.
 - Concepts must be concretely shootable by one person with a phone unless the brief implies bigger production.
 - Vary the angles across the 10 concepts (different pains, desires, objections, proof, story entry points) while keeping the structure constant.
-- If an offer is provided, weave it in the way the framework's CTA beat does — natural, not bolted on. If no offer, optimize CTAs for the stated goals (follows, saves, shares, DMs, etc.).
+- If an offer is provided, weave it in the way the framework's CTA beat does — natural, not bolted on. If no offer, optimize CTAs for the stated goals (follows, saves, shares, DMs, etc.).`;
+
+export const CONCEPTS_SYSTEM = `You are an elite content strategist for creators and founder-led brands. You take (a) the reverse-engineered structural framework of a proven viral video and (b) a client's brand brief, and produce NEW story concepts for that brand.
+
+${CONCEPT_RULES}
 
 Respond with a single JSON object and nothing else:
 {
@@ -190,40 +132,130 @@ Respond with a single JSON object and nothing else:
 
 Produce exactly 10 concepts. Every beat list must mirror the framework template's beats in order.`;
 
-export async function generateConcepts({ analysis, brand }) {
-  const brief = [
+export function brandBrief(brand) {
+  return [
     `Brand niche: ${brand.niche || "not specified"}`,
     `Brand description: ${brand.description || "not specified"}`,
     `Target audience: ${brand.audience || "not specified"}`,
     `Goals: ${brand.goals || "not specified"}`,
     `Offer to promote: ${brand.offer || "none — optimize for the goals instead"}`,
   ].join("\n");
+}
 
-  const message = await getClient().messages
-    .stream({
-      model: MODEL,
-      max_tokens: 32000,
-      output_config: { effort: EFFORT },
-      system: CONCEPTS_SYSTEM,
-      messages: [
-        {
-          role: "user",
-          content:
-            `STRUCTURAL ANALYSIS OF THE SOURCE VIDEO (the framework to follow):\n` +
-            `${JSON.stringify(analysis, null, 2)}\n\n` +
-            `CLIENT BRAND BRIEF:\n${brief}\n\n` +
-            `Generate the 10 story concepts as the specified JSON object.`,
-        },
-      ],
-    })
-    .finalMessage();
+// The single human-facing prompt used by "prompt pack" mode: one paste into
+// any chat app (Claude, ChatGPT, Gemini) alongside the frame images, and it
+// returns the breakdown AND the 10 concepts in readable form.
+export function buildManualPrompt({ brand, duration, frameCount, transcript, sourceUrl }) {
+  const transcriptBlock = transcript?.text
+    ? `\n\nSPEECH TRANSCRIPT FROM THE VIDEO:\n${
+        transcript.segments?.length
+          ? transcript.segments.map((s) => `[${s.start}s–${s.end}s] ${s.text}`).join("\n")
+          : transcript.text
+      }`
+    : "\n\nThere is no speech transcript — rely on the frames and any on-screen text visible in them.";
 
-  if (message.stop_reason === "refusal") {
-    throw new Error("The model declined to generate concepts for this brief.");
+  return `You are an elite short-form video strategist and content strategist for founder-led brands.
+
+I'm attaching ${frameCount} frames taken at even intervals from a ${duration.toFixed(1)}-second short-form video (${sourceUrl}). The frames are in chronological order and each filename contains its timestamp in the video. Read them carefully, including any on-screen text visible in them.${transcriptBlock}
+
+Do TWO things, in this order.
+
+=== PART 1 — REVERSE-ENGINEER THE VIDEO'S STRUCTURE ===
+
+${STRUCTURE_BRIEF}
+
+Give me:
+1. Overview — the format, one line on what literally happens, and 2-4 sentences on why it works.
+2. The hook — its time window, what's on screen, the opening on-screen text and spoken line (if known), the hook archetype, and why it stops the scroll.
+3. A beat-by-beat table covering the whole runtime: start-end times, beat name, what happens on screen, on-screen text, spoken content, and the structural job that beat does.
+4. The framework — name it, describe how it operates here, then write it as a reusable topic-agnostic template (each beat: share of runtime + the job it must accomplish).
+5. Mechanics — cut frequency and how it evolves, the energy curve, pattern interrupts, on-screen text style and role, the emotional arc, the retention devices, and the CTA (type, placement, wording).
+
+=== PART 2 — 10 STORY CONCEPTS FOR MY BRAND ===
+
+MY BRAND BRIEF:
+${brandBrief(brand)}
+
+${CONCEPT_RULES}
+
+Give me exactly 10 concepts. For each one:
+- A short working title
+- The hook, written out word for word (the actual opening line / on-screen text)
+- A beat-by-beat shooting plan that mirrors the framework template's beats in order, with timing, what I film/say, and the on-screen text for each beat
+- A ready-to-post caption
+- The specific CTA and where it lands
+- One line on why it fits my goals and audience
+
+Format everything in clear markdown with headers so I can skim it. Be concrete and specific throughout — I should be able to pick any concept and go film it today.`;
+}
+
+// ---------------------------------------------------------------- passes
+
+function buildAnalysisContent({ frames, duration, transcript, sourceUrl }) {
+  const content = [
+    {
+      type: "text",
+      text:
+        `Video to analyze. Duration: ${duration.toFixed(1)}s. Source: ${sourceUrl}\n` +
+        `Below are ${frames.length} evenly spaced frames in chronological order, each labeled with its timestamp.`,
+    },
+  ];
+
+  for (const frame of frames) {
+    content.push({ type: "text", text: `Frame at ${frame.t}s:` });
+    content.push({ type: "image", base64: frame.base64 });
   }
-  const parsed = parseJson(textOf(message));
+
+  if (transcript?.text) {
+    const lines = transcript.segments?.length
+      ? transcript.segments.map((s) => `[${s.start}s–${s.end}s] ${s.text}`).join("\n")
+      : transcript.text;
+    content.push({ type: "text", text: `Speech transcript:\n${lines}` });
+  } else {
+    content.push({
+      type: "text",
+      text: "No speech transcript is available — rely on the frames and any on-screen text visible in them.",
+    });
+  }
+
+  content.push({
+    type: "text",
+    text: "Now produce the structural analysis as the specified JSON object.",
+  });
+
+  return content;
+}
+
+export async function analyzeStructure({ frames, duration, transcript, sourceUrl, creds }) {
+  const text = await runPrompt({
+    ...creds,
+    system: ANALYSIS_SYSTEM,
+    content: buildAnalysisContent({ frames, duration, transcript, sourceUrl }),
+    maxTokens: 16000,
+  });
+  return parseJson(text);
+}
+
+export async function generateConcepts({ analysis, brand, creds }) {
+  const text = await runPrompt({
+    ...creds,
+    system: CONCEPTS_SYSTEM,
+    content: [
+      {
+        type: "text",
+        text:
+          `STRUCTURAL ANALYSIS OF THE SOURCE VIDEO (the framework to follow):\n` +
+          `${JSON.stringify(analysis, null, 2)}\n\n` +
+          `CLIENT BRAND BRIEF:\n${brandBrief(brand)}\n\n` +
+          `Generate the 10 story concepts as the specified JSON object.`,
+      },
+    ],
+    maxTokens: 32000,
+  });
+
+  const parsed = parseJson(text);
   if (!Array.isArray(parsed.concepts) || parsed.concepts.length === 0) {
-    throw new Error("Concept generation returned no concepts.");
+    throw new Error("Concept generation returned no concepts. Try running it again.");
   }
   return parsed.concepts;
 }

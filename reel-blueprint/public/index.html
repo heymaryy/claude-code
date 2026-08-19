@@ -42,6 +42,15 @@
       <label for="offer">Offer to promote <span class="hint">optional</span></label>
       <textarea id="offer" rows="2" placeholder="The product/service/lead magnet you want the concepts to sell — leave empty for pure growth content"></textarea>
 
+      <div id="keyPanel" hidden>
+        <h2>3 · Your AI key <span class="hint">free option available</span></h2>
+        <label for="aiProvider">AI provider</label>
+        <select id="aiProvider"></select>
+        <label for="aiKey">Your key <span class="hint">stays in your browser</span></label>
+        <input id="aiKey" type="password" placeholder="paste your key here" autocomplete="off" spellcheck="false" />
+        <p id="keyHelp" class="fineprint"></p>
+      </div>
+
       <div class="access-bar">
         <span id="accessStatus" class="access-status">…</span>
         <span class="access-actions">
@@ -67,6 +76,7 @@
           <li data-step="downloading"><span class="dot"></span>Downloading the video</li>
           <li data-step="extracting"><span class="dot"></span>Extracting frames</li>
           <li data-step="transcribing"><span class="dot"></span>Transcribing audio</li>
+          <li data-step="packing"><span class="dot"></span>Building your prompt pack</li>
           <li data-step="analyzing"><span class="dot"></span>Deep structural analysis</li>
           <li data-step="generating"><span class="dot"></span>Writing your 10 concepts</li>
         </ol>
@@ -77,6 +87,20 @@
         <h2>That didn't work</h2>
         <p id="errorMessage" class="error-message"></p>
         <button id="retryBtn" class="ghost">Try again</button>
+      </div>
+
+      <div id="packState" hidden>
+        <h2>Your pack is ready 🎁</h2>
+        <p id="packMeta" class="result-meta"></p>
+        <a id="packDownload" class="cta pack-download" href="#" download>Download the pack</a>
+        <ol class="pack-steps">
+          <li>Unzip the folder you just downloaded.</li>
+          <li>Open your AI chat app — <strong>claude.ai</strong>, ChatGPT, or Gemini. A free account works.</li>
+          <li>Start a new chat and <strong>attach all the images</strong> from the <code>frames</code> folder.</li>
+          <li>Open <code>PROMPT.txt</code>, copy everything, paste it as your message, and send.</li>
+        </ol>
+        <p class="fineprint">You'll get the full structural breakdown <em>and</em> your 10 story concepts — right there in your chat. <code>HOW-TO-USE-THIS.txt</code> in the pack repeats these steps.</p>
+        <button id="packAgainBtn" class="ghost">Analyze another video</button>
       </div>
 
       <div id="resultState" hidden>

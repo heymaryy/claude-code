@@ -16,7 +16,10 @@ if (WIDGET_KEY) document.body.classList.add("embedded");
 
 // ---------- access / credits ----------
 const CODE_KEY = "reel-blueprint-code";
+const AI_KEY_STORE = "reel-blueprint-ai-key";
 const access = {
+  aiMode: "server",  // "server" | "byok" | "free"
+  providers: [],
   paymentsEnabled: false,
   pack: { credits: 10, priceUsd: 19 },
   freeLeft: 0,
@@ -25,12 +28,61 @@ const access = {
   unlimited: false,
 };
 
+// The member's own AI key (byok mode) never leaves their browser except to run
+// their own analysis.
+function savedAiKey() {
+  try { return JSON.parse(localStorage.getItem(AI_KEY_STORE) || "null"); } catch { return null; }
+}
+
+function storeAiKey(provider, key) {
+  try { localStorage.setItem(AI_KEY_STORE, JSON.stringify({ provider, key })); } catch { /* ignore */ }
+}
+
+function renderKeyPanel() {
+  const panel = $("#keyPanel");
+  panel.hidden = access.aiMode !== "byok";
+  if (panel.hidden) return;
+
+  const select = $("#aiProvider");
+  if (!select.options.length) {
+    for (const p of access.providers) {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.freeTier ? `${p.label} — has a free tier` : p.label;
+      select.appendChild(opt);
+    }
+    const saved = savedAiKey();
+    if (saved) {
+      select.value = saved.provider;
+      $("#aiKey").value = saved.key;
+    }
+  }
+  const chosen = access.providers.find((p) => p.id === select.value) || access.providers[0];
+  if (chosen) {
+    $("#keyHelp").innerHTML =
+      `Get a key at <a href="${chosen.keyUrl}" target="_blank" rel="noopener">${chosen.keyUrl}</a> ` +
+      `(${chosen.keyHint})${chosen.freeTier ? " — this one has a free tier, no card needed." : "."}`;
+  }
+}
+
 function savedCode() {
   try { return localStorage.getItem(CODE_KEY) || null; } catch { return null; }
 }
 
 function storeCode(code) {
   try { localStorage.setItem(CODE_KEY, code); } catch { /* ignore */ }
+}
+
+function renderIdleBlurb() {
+  const el = $("#idleState").querySelector("p:last-child");
+  if (!el) return;
+  if (access.aiMode === "free") {
+    $("#analyzeBtn").textContent = "Build my prompt pack";
+    el.innerHTML =
+      "Drop a link and your brand brief. I'll pull the video apart into timestamped frames and write you a " +
+      "<strong>ready-to-paste prompt</strong> — open it in your own Claude or ChatGPT (a free account is fine) " +
+      "and you'll get the full structure breakdown plus <strong>10 story concepts</strong> for your brand.";
+  }
 }
 
 function renderAccess() {
@@ -61,17 +113,20 @@ async function refreshAccess() {
   if (WIDGET_KEY) {
     access.code = WIDGET_KEY;
     access.unlimited = true;
-    renderAccess();
-    return;
   }
   try {
     const cfg = await fetch("/api/config").then((r) => r.json());
+    access.aiMode = cfg.aiMode || access.aiMode;
+    access.providers = cfg.providers || [];
     access.paymentsEnabled = Boolean(cfg.paymentsEnabled);
     access.pack = cfg.pack || access.pack;
     access.freeLeft = cfg.freeAnalysesLeft ?? 0;
+    transcriptionConfigured = Boolean(cfg.transcriptionEnabled);
+    renderKeyPanel();
+    renderIdleBlurb();
   } catch { /* keep defaults */ }
 
-  const code = savedCode();
+  const code = WIDGET_KEY ? null : savedCode();
   if (code) {
     try {
       const res = await fetch("/api/credits?code=" + encodeURIComponent(code));
@@ -144,19 +199,27 @@ function saveBrand(brand) {
 
 // ---------- view state ----------
 function show(stateId) {
-  for (const id of ["idleState", "progressState", "errorState", "resultState"]) {
+  for (const id of ["idleState", "progressState", "errorState", "resultState", "packState"]) {
     $("#" + id).hidden = id !== stateId;
   }
 }
 
-const STEP_ORDER = ["downloading", "extracting", "transcribing", "analyzing", "generating"];
+const STEP_ORDER = ["downloading", "extracting", "transcribing", "packing", "analyzing", "generating"];
+
+// Steps that don't apply to the current mode are struck through.
+function stepApplies(step) {
+  if (step === "transcribing") return transcriptionConfigured;
+  if (step === "packing") return access.aiMode === "free";
+  if (step === "analyzing" || step === "generating") return access.aiMode !== "free";
+  return true;
+}
 
 function setStep(status, detail) {
   const activeIdx = STEP_ORDER.indexOf(status);
   document.querySelectorAll(".steps li").forEach((li) => {
     const idx = STEP_ORDER.indexOf(li.dataset.step);
     li.classList.remove("active", "done", "skipped");
-    if (li.dataset.step === "transcribing" && !transcriptionConfigured) {
+    if (!stepApplies(li.dataset.step)) {
       li.classList.add("skipped");
       return;
     }
@@ -179,6 +242,16 @@ async function submit() {
   }
   saveBrand(brand);
 
+  const payload = { videoUrl, brand, accessCode: access.code || undefined };
+  if (access.aiMode === "byok") {
+    const provider = $("#aiProvider").value;
+    const key = $("#aiKey").value.trim();
+    if (!key) return formError("Add your AI key above first — it stays in your browser.");
+    storeAiKey(provider, key);
+    payload.aiProvider = provider;
+    payload.aiKey = key;
+  }
+
   $("#analyzeBtn").disabled = true;
   show("progressState");
   setStep("downloading", "Sending the link to the server…");
@@ -187,7 +260,7 @@ async function submit() {
     const res = await fetch("/api/analyze", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ videoUrl, brand, accessCode: access.code || undefined }),
+      body: JSON.stringify(payload),
     });
     const data = await res.json();
     if (res.status === 402) {
@@ -220,7 +293,8 @@ function poll(jobId) {
 
       if (job.status === "done") {
         clearInterval(pollTimer);
-        renderResult(job.result);
+        if (job.result?.mode === "pack") renderPack(job.result, jobId);
+        else renderResult(job.result);
       } else if (job.status === "error") {
         clearInterval(pollTimer);
         fail(job.error);
@@ -419,6 +493,18 @@ function renderConcepts(concepts) {
   };
 }
 
+function renderPack(result, jobId) {
+  $("#analyzeBtn").disabled = false;
+  const kb = Math.round((result.packBytes || 0) / 1024);
+  $("#packMeta").textContent =
+    `${result.durationSeconds}s video · ${result.frameCount} frames · ${kb} KB` +
+    (result.transcriptUsed ? " · transcript included" : "");
+  $("#packDownload").href = `/api/jobs/${jobId}/pack`;
+  show("packState");
+  $(".results-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+  refreshAccess();
+}
+
 function renderResult(result) {
   $("#analyzeBtn").disabled = false;
   $("#resultMeta").textContent =
@@ -439,6 +525,11 @@ $("#retryBtn").addEventListener("click", () => {
   show("idleState");
 });
 
+$("#packAgainBtn").addEventListener("click", () => {
+  $("#analyzeBtn").disabled = false;
+  show("idleState");
+});
+$("#aiProvider").addEventListener("change", renderKeyPanel);
 $("#buyBtn").addEventListener("click", () => openPayDialog());
 $("#codeBtn").addEventListener("click", () => {
   openPayDialog("Paste the access code from your purchase:");
@@ -455,8 +546,3 @@ $("#codeSubmitBtn").addEventListener("click", applyCode);
 $("#codeInput").addEventListener("keydown", (e) => { if (e.key === "Enter") applyCode(); });
 
 refreshAccess();
-
-fetch("/api/health")
-  .then((r) => r.json())
-  .then((h) => { transcriptionConfigured = Boolean(h.transcriptionConfigured); })
-  .catch(() => {});
