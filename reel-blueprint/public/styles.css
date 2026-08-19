@@ -260,3 +260,61 @@ input:focus, textarea:focus {
 
 .copy-btn { flex: none; }
 .copy-btn.copied { border-color: var(--ok); color: var(--ok); }
+
+/* ---- access / payments ---- */
+.access-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 22px;
+  padding: 10px 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.access-status { font-size: 13px; color: var(--text-dim); }
+.access-actions { display: flex; gap: 6px; flex: none; }
+.ghost.small { padding: 5px 10px; font-size: 12.5px; }
+
+.pay-dialog {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 26px 28px;
+  max-width: 420px;
+  width: calc(100vw - 48px);
+}
+.pay-dialog::backdrop { background: rgba(0, 0, 0, 0.65); }
+.pay-blurb { color: var(--text-dim); }
+.pay-actions { display: grid; gap: 8px; margin-top: 16px; }
+.pay-actions .cta { margin-top: 0; }
+
+.code-entry { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.code-entry[hidden] { display: none; }
+.code-entry input {
+  flex: 1;
+  min-width: 160px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.code-entry .form-error { width: 100%; }
+
+/* ---- claim page ---- */
+.claim-wrap { padding-top: 40px; padding-bottom: 80px; }
+.claim-panel { max-width: 520px; margin: 0 auto; text-align: center; padding: 40px 32px; }
+.claim-code {
+  font-family: var(--font-display);
+  font-size: 34px;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+  background: var(--panel-2);
+  border: 1px dashed var(--accent);
+  border-radius: 12px;
+  padding: 16px;
+  margin: 18px 0;
+  user-select: all;
+}
+.claim-note { color: var(--text-dim); font-size: 13.5px; }
+.claim-cta { display: inline-block; text-decoration: none; margin-top: 14px; width: auto; padding: 12px 22px; }

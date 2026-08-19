@@ -7,6 +7,8 @@ Paste a viral video link (Instagram reel, TikTok, YouTube Short…), describe yo
 
 This automates the manual workflow of "download the video with a snapinsta-type site → hand it to Claude → ask for a structural analysis → ask for brand-fit concepts" into a single paste-a-link tool.
 
+**It's a sellable product out of the box:** visitors get a configurable free trial, then buy credit packs through Stripe Checkout (default $19 → 10 analyses) and redeem them with an access code. Credits live in SQLite, failed jobs auto-refund, and the owner has an unlimited admin code. **Non-technical? Read [`OWNER-GUIDE.md`](OWNER-GUIDE.md)** — it walks through going live on Railway click by click.
+
 ## How it works
 
 ```
@@ -56,6 +58,12 @@ ANTHROPIC_API_KEY=sk-ant-... npm start
 | Variable | Required | Default | What it does |
 |---|---|---|---|
 | `ANTHROPIC_API_KEY` | ✅ | — | Powers analysis + concept generation |
+| `STRIPE_SECRET_KEY` | to sell | unset | Enables Stripe Checkout; without it the buy button is hidden |
+| `PACK_CREDITS` | — | `10` | Analyses per purchased pack |
+| `PACK_PRICE_USD` | — | `19` | Price of one pack |
+| `FREE_ANALYSES` | — | `1` | Free trials per visitor (0 disables) |
+| `ADMIN_CODE` | — | unset | Owner's unlimited access code |
+| `DATA_DIR` | — | `./data` | Where the credits SQLite DB lives (mount a volume here) |
 | `OPENAI_API_KEY` | — | unset | Enables Whisper speech transcription (better analysis of talking videos) |
 | `CLAUDE_MODEL` | — | `claude-opus-5` | Model used for both calls |
 | `CLAUDE_EFFORT` | — | `high` | `low`–`max`; raise for deeper analysis, lower for cost |

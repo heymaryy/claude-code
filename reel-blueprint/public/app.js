@@ -8,6 +8,108 @@ const STORAGE_KEY = "reel-blueprint-brand";
 let pollTimer = null;
 let transcriptionConfigured = false;
 
+// ---------- access / credits ----------
+const CODE_KEY = "reel-blueprint-code";
+const access = {
+  paymentsEnabled: false,
+  pack: { credits: 10, priceUsd: 19 },
+  freeLeft: 0,
+  code: null,
+  credits: null,     // null when no code
+  unlimited: false,
+};
+
+function savedCode() {
+  try { return localStorage.getItem(CODE_KEY) || null; } catch { return null; }
+}
+
+function storeCode(code) {
+  try { localStorage.setItem(CODE_KEY, code); } catch { /* ignore */ }
+}
+
+function renderAccess() {
+  const el = $("#accessStatus");
+  if (access.unlimited) {
+    el.textContent = "Owner access — unlimited analyses";
+  } else if (access.code && access.credits != null) {
+    el.textContent = access.credits === 1
+      ? "1 analysis credit left"
+      : `${access.credits} analysis credits left`;
+  } else if (access.freeLeft > 0) {
+    el.textContent = access.freeLeft === 1
+      ? "1 free analysis to try it out"
+      : `${access.freeLeft} free analyses to try it out`;
+  } else {
+    el.textContent = "No credits yet";
+  }
+  $("#buyBtn").hidden = !access.paymentsEnabled;
+}
+
+async function refreshAccess() {
+  try {
+    const cfg = await fetch("/api/config").then((r) => r.json());
+    access.paymentsEnabled = Boolean(cfg.paymentsEnabled);
+    access.pack = cfg.pack || access.pack;
+    access.freeLeft = cfg.freeAnalysesLeft ?? 0;
+  } catch { /* keep defaults */ }
+
+  const code = savedCode();
+  if (code) {
+    try {
+      const res = await fetch("/api/credits?code=" + encodeURIComponent(code));
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        access.code = code;
+        access.unlimited = Boolean(data.unlimited);
+        access.credits = data.credits;
+      }
+    } catch { /* ignore */ }
+  }
+  renderAccess();
+}
+
+function openPayDialog(message) {
+  $("#payBlurb").textContent = message ||
+    `${access.pack.credits} analyses for $${access.pack.priceUsd}. Each analysis = a full structural breakdown + 10 concepts for your brand.`;
+  $("#payCheckoutBtn").hidden = !access.paymentsEnabled;
+  $("#codeEntry").hidden = true;
+  $("#codeError").hidden = true;
+  $("#payDialog").showModal();
+}
+
+async function startCheckout() {
+  $("#payCheckoutBtn").disabled = true;
+  try {
+    const res = await fetch("/api/checkout", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Checkout failed.");
+    location.href = data.url;
+  } catch (err) {
+    $("#codeError").textContent = err.message;
+    $("#codeError").hidden = false;
+    $("#payCheckoutBtn").disabled = false;
+  }
+}
+
+async function applyCode() {
+  const code = $("#codeInput").value.trim();
+  if (!code) return;
+  try {
+    const res = await fetch("/api/credits?code=" + encodeURIComponent(code));
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || "That code doesn't work.");
+    storeCode(code);
+    access.code = code;
+    access.unlimited = Boolean(data.unlimited);
+    access.credits = data.credits;
+    renderAccess();
+    $("#payDialog").close();
+  } catch (err) {
+    $("#codeError").textContent = err.message;
+    $("#codeError").hidden = false;
+  }
+}
+
 // ---------- brand profile persistence ----------
 function loadBrand() {
   try {
@@ -67,9 +169,15 @@ async function submit() {
     const res = await fetch("/api/analyze", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ videoUrl, brand }),
+      body: JSON.stringify({ videoUrl, brand, accessCode: access.code || undefined }),
     });
     const data = await res.json();
+    if (res.status === 402) {
+      $("#analyzeBtn").disabled = false;
+      show("idleState");
+      openPayDialog(data.error);
+      return;
+    }
     if (!res.ok) throw new Error(data.error || "Request failed.");
     poll(data.jobId);
   } catch (err) {
@@ -111,6 +219,7 @@ function fail(message) {
   $("#analyzeBtn").disabled = false;
   $("#errorMessage").textContent = message || "Something went wrong.";
   show("errorState");
+  refreshAccess(); // failed jobs are refunded — show the credit back
 }
 
 // ---------- rendering ----------
@@ -300,6 +409,7 @@ function renderResult(result) {
   renderConcepts(result.concepts || []);
   show("resultState");
   $(".results-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+  refreshAccess();
 }
 
 // ---------- init ----------
@@ -309,6 +419,23 @@ $("#retryBtn").addEventListener("click", () => {
   $("#analyzeBtn").disabled = false;
   show("idleState");
 });
+
+$("#buyBtn").addEventListener("click", () => openPayDialog());
+$("#codeBtn").addEventListener("click", () => {
+  openPayDialog("Paste the access code from your purchase:");
+  $("#codeEntry").hidden = false;
+  $("#codeInput").focus();
+});
+$("#payCheckoutBtn").addEventListener("click", startCheckout);
+$("#payCodeBtn").addEventListener("click", () => {
+  $("#codeEntry").hidden = false;
+  $("#codeInput").focus();
+});
+$("#payCloseBtn").addEventListener("click", () => $("#payDialog").close());
+$("#codeSubmitBtn").addEventListener("click", applyCode);
+$("#codeInput").addEventListener("keydown", (e) => { if (e.key === "Enter") applyCode(); });
+
+refreshAccess();
 
 fetch("/api/health")
   .then((r) => r.json())

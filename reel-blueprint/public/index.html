@@ -42,6 +42,14 @@
       <label for="offer">Offer to promote <span class="hint">optional</span></label>
       <textarea id="offer" rows="2" placeholder="The product/service/lead magnet you want the concepts to sell — leave empty for pure growth content"></textarea>
 
+      <div class="access-bar">
+        <span id="accessStatus" class="access-status">…</span>
+        <span class="access-actions">
+          <button id="buyBtn" class="ghost small" hidden>Buy credits</button>
+          <button id="codeBtn" class="ghost small">I have a code</button>
+        </span>
+      </div>
+
       <button id="analyzeBtn" class="cta">Analyze &amp; generate 10 concepts</button>
       <p id="formError" class="form-error" hidden></p>
       <p class="fineprint">Your brand details are saved in this browser so you only fill them once. Only analyze content you're allowed to download in your region/platform terms.</p>
@@ -86,6 +94,21 @@
       </div>
     </section>
   </main>
+
+  <dialog id="payDialog" class="pay-dialog">
+    <h2 id="payTitle">Keep going with a credit pack</h2>
+    <p id="payBlurb" class="pay-blurb"></p>
+    <div class="pay-actions">
+      <button id="payCheckoutBtn" class="cta">Buy credits</button>
+      <button id="payCodeBtn" class="ghost">Enter an access code</button>
+      <button id="payCloseBtn" class="ghost">Not now</button>
+    </div>
+    <div id="codeEntry" class="code-entry" hidden>
+      <input id="codeInput" type="text" placeholder="RB-XXXX-XXXX" autocomplete="off" spellcheck="false" />
+      <button id="codeSubmitBtn" class="ghost">Use code</button>
+      <p id="codeError" class="form-error" hidden></p>
+    </div>
+  </dialog>
 
   <script src="/app.js"></script>
 </body>
